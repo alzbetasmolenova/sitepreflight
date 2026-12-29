@@ -1,0 +1,23 @@
+# Example configuration. Put it next to where you run sitepreflight, or use
+# --config path/to/file. The same keys work in pyproject.toml under
+# [tool.sitepreflight].
+
+# Fail the run for issues at or above this severity: error, warning, notice, never.
+fail_on = "error"
+
+# Rules to ignore completely (see `sitepreflight --list-rules`).
+ignore = ["meta-description-length"]
+
+# Regular expressions for URLs that should not be crawled or checked.
+exclude = ["/admin/", "\\?print=1$"]
+
+max_pages = 500
+external = false        # also check links to other sites
+respect_robots = true
+timeout = 10            # seconds per request
+workers = 8             # parallel requests
+
+# Change the severity of individual rules.
+[severity]
+"redirected-link" = "warning"
+"title-length" = "warning"

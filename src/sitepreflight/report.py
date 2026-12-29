@@ -1,0 +1,132 @@
+"""Render a :class:`Report` as text, JSON or Markdown."""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from urllib.parse import urlsplit
+
+from . import __version__
+from .models import Issue, Report, Severity
+from .rules import RULES
+
+COLORS = {Severity.ERROR: "\033[31m", Severity.WARNING: "\033[33m", Severity.NOTICE: "\033[36m"}
+RESET = "\033[0m"
+BOLD = "\033[1m"
+DIM = "\033[2m"
+
+
+def _display_url(url: str, root: str, strip_origin: bool) -> str:
+    if strip_origin:
+        parts = urlsplit(url)
+        root_parts = urlsplit(root)
+        if parts.netloc == root_parts.netloc:
+            return parts.path + (f"?{parts.query}" if parts.query else "")
+    return url
+
+
+def _summary(report: Report) -> str:
+    counts = [
+        f"{report.count(s)} {s}{'s' if report.count(s) != 1 else ''}"
+        for s in (Severity.ERROR, Severity.WARNING, Severity.NOTICE)
+    ]
+    return ", ".join(counts)
+
+
+def _by_page(issues: list[Issue]) -> dict[str, list[Issue]]:
+    grouped: dict[str, list[Issue]] = defaultdict(list)
+    for issue in issues:
+        grouped[issue.url].append(issue)
+    return grouped
+
+
+def render_text(
+    report: Report, color: bool = False, strip_origin: bool = False, label: str | None = None
+) -> str:
+    def c(text: str, code: str) -> str:
+        return f"{code}{text}{RESET}" if color else text
+
+    lines = [
+        c(f"sitepreflight {__version__}", BOLD) + f": {label or report.start_url}",
+        f"{len(report.pages)} page(s) crawled, {report.checked_links} unique link(s) found "
+        f"in {report.duration:.1f}s",
+        "",
+    ]
+    for url, issues in _by_page(report.issues).items():
+        lines.append(c(_display_url(url, report.start_url, strip_origin), BOLD))
+        for issue in issues:
+            sev = c(f"{issue.severity!s:<8}", COLORS[issue.severity])
+            where = f"line {issue.line}" if issue.line else ""
+            lines.append(f"  {sev} {issue.rule:<28} {where:<10} {issue.message}")
+            if issue.context:
+                lines.append(f"  {'':8} {'':28} {'':10} {c(issue.context, DIM)}")
+        lines.append("")
+    if report.skipped:
+        lines.append(
+            f"Note: {len(report.skipped)} page(s) were not crawled because of --max-pages."
+        )
+    lines.append(("Summary: " + _summary(report)) if report.issues else "No issues found.")
+    return "\n".join(lines) + "\n"
+
+
+def render_json(report: Report) -> str:
+    data = {
+        "tool": "sitepreflight",
+        "version": __version__,
+        "start_url": report.start_url,
+        "pages": report.pages,
+        "skipped": report.skipped,
+        "checked_links": report.checked_links,
+        "duration_seconds": round(report.duration, 3),
+        "summary": {str(s): report.count(s) for s in Severity},
+        "issues": [i.to_dict() for i in report.issues],
+    }
+    return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+
+def _md_escape(text: str) -> str:
+    return (
+        text.replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("|", "\\|")
+        .replace("\n", " ")
+    )
+
+
+def render_markdown(report: Report, strip_origin: bool = False) -> str:
+    """Markdown suitable for a pull-request comment or $GITHUB_STEP_SUMMARY."""
+    icon = {Severity.ERROR: "🔴", Severity.WARNING: "🟡", Severity.NOTICE: "🔵"}
+    out = [
+        "## sitepreflight report",
+        "",
+        f"**{len(report.pages)}** page(s) checked · "
+        + " · ".join(f"{icon[s]} {report.count(s)} {s}" for s in reversed(Severity)),
+        "",
+    ]
+    if not report.issues:
+        out.append("No issues found. ✅")
+        return "\n".join(out) + "\n"
+
+    by_rule: dict[str, list[Issue]] = defaultdict(list)
+    for issue in report.issues:
+        by_rule[issue.rule].append(issue)
+    out += ["| Rule | Severity | Count | Description |", "| --- | --- | ---: | --- |"]
+    for rule_id, issues in sorted(by_rule.items(), key=lambda kv: (-kv[1][0].severity, kv[0])):
+        info = RULES.get(rule_id)
+        out.append(
+            f"| `{rule_id}` | {icon[issues[0].severity]} {issues[0].severity} | {len(issues)} | "
+            f"{_md_escape(info.summary) if info else ''} |"
+        )
+    out += ["", "<details><summary>All issues</summary>", ""]
+    for url, issues in _by_page(report.issues).items():
+        out.append(f"**{_md_escape(_display_url(url, report.start_url, strip_origin))}**")
+        out.append("")
+        for issue in issues:
+            where = f" (line {issue.line})" if issue.line else ""
+            out.append(
+                f"- {icon[issue.severity]} `{issue.rule}`{where}: {_md_escape(issue.message)}"
+            )
+        out.append("")
+    out.append("</details>")
+    return "\n".join(out) + "\n"

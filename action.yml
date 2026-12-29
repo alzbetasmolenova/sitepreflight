@@ -1,0 +1,39 @@
+name: sitepreflight
+description: Check a website or a folder of built static files for broken links, accessibility basics and technical SEO.
+author: alzbetasmolenova
+branding:
+  icon: check-circle
+  color: green
+
+inputs:
+  target:
+    description: URL (http/https) or directory to check, e.g. ./dist
+    required: true
+  args:
+    description: Extra command-line options, e.g. "--fail-on warning --external"
+    required: false
+    default: ""
+  python-version:
+    description: Python version used to run sitepreflight (3.11 or newer)
+    required: false
+    default: "3.12"
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Install sitepreflight
+      shell: bash
+      run: python -m pip install --quiet "${{ github.action_path }}"
+    - name: Run sitepreflight
+      shell: bash
+      env:
+        SITEPREFLIGHT_TARGET: ${{ inputs.target }}
+        SITEPREFLIGHT_ARGS: ${{ inputs.args }}
+      # The target and arguments come from environment variables rather than
+      # being expanded into the script, so they cannot inject shell commands.
+      run: |
+        read -r -a extra <<< "$SITEPREFLIGHT_ARGS"
+        sitepreflight "$SITEPREFLIGHT_TARGET" --summary "$GITHUB_STEP_SUMMARY" "${extra[@]}"

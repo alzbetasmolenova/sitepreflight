@@ -1,0 +1,22 @@
+# Example: check a static site before deploying it.
+# Copy to .github/workflows/ in your own repository and adjust the build step.
+name: Site checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  sitepreflight:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Build your site here, for example:
+      # - run: npm ci && npm run build      # outputs ./dist
+
+      - uses: alzbetasmolenova/sitepreflight@v0.1.0
+        with:
+          target: ./dist
+          args: --fail-on error

@@ -1,0 +1,16 @@
+name: Rule suggestion
+description: Suggest a new check.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem should the rule detect?
+      description: Ideally with a reference (WCAG criterion, search engine documentation, ...).
+    validations:
+      required: true
+  - type: textarea
+    id: examples
+    attributes:
+      label: Markup that should and should not be flagged
+      render: html

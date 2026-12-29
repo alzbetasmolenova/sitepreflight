@@ -1,0 +1,29 @@
+name: Bug report
+description: Something does not work, or a rule reports a false positive / misses a problem.
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: sitepreflight version
+      description: Output of `sitepreflight --version`
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: html
+    attributes:
+      label: Minimal HTML that reproduces the problem
+      render: html
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect, and what happened?
+    validations:
+      required: true
