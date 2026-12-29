@@ -14,7 +14,7 @@ from . import __version__
 from .config import Config, ConfigError, check_patterns, load
 from .crawler import Options, run
 from .models import Report, Severity
-from .report import render_json, render_markdown, render_text
+from .report import render_json, render_markdown, render_sarif, render_text
 from .rules import RULES
 from .serve import serve_directory
 
@@ -33,7 +33,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("target", nargs="?", help="URL (http/https) or a directory such as ./dist")
     p.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     p.add_argument("--list-rules", action="store_true", help="list all rules and exit")
-    p.add_argument("-f", "--format", choices=("text", "json", "markdown"), default="text")
+    p.add_argument(
+        "-f",
+        "--format",
+        choices=("text", "json", "markdown", "sarif"),
+        default="text",
+        help="report format (default text); sarif is for GitHub code scanning",
+    )
     p.add_argument("-o", "--output", help="write the report to a file instead of stdout")
     p.add_argument(
         "--summary",
@@ -164,8 +170,13 @@ def main(argv: list[str] | None = None) -> int:
     target = args.target
     is_url = _is_url(target)
     if not is_url and not Path(target).is_dir():
+        hint = ""
+        if "://" not in target and "." in target and not Path(target).exists():
+            hint = f" (did you mean https://{target}?)"
+        elif Path(target).is_file():
+            hint = " (pass the folder that contains it, not a single file)"
         print(
-            f"sitepreflight: error: {target!r} is neither an http(s) URL nor a directory",
+            f"sitepreflight: error: {target!r} is neither an http(s) URL nor a directory{hint}",
             file=sys.stderr,
         )
         return EXIT_USAGE
@@ -203,6 +214,8 @@ def main(argv: list[str] | None = None) -> int:
     label = target if is_url else f"{target} (local directory)"
     if args.format == "json":
         text = render_json(report, strip_origin=strip)
+    elif args.format == "sarif":
+        text = render_sarif(report, local_root=None if is_url else target)
     elif args.format == "markdown":
         text = render_markdown(report, strip_origin=strip)
     else:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import asdict, dataclass, field
 from enum import IntEnum
 
@@ -38,6 +39,9 @@ class Issue:
         return d
 
 
+_META_CHARSET = re.compile(rb"""<meta[^>]+charset\s*=\s*["']?([A-Za-z0-9_\-:.]+)""", re.I)
+
+
 @dataclass
 class Response:
     url: str  # requested URL
@@ -48,6 +52,7 @@ class Response:
     redirects: list[str] = field(default_factory=list)
     error: str | None = None
     elapsed: float = 0.0
+    x_robots_tag: str = ""  # value of the X-Robots-Tag header, if any
 
     @property
     def ok(self) -> bool:
@@ -61,11 +66,16 @@ class Response:
         )
 
     def text(self) -> str:
-        charset = "utf-8"
+        """Decode the body: charset from the Content-Type header, else from a
+        ``<meta charset>`` near the start of the document, else UTF-8."""
+        charset = ""
         for part in self.content_type.split(";")[1:]:
             key, _, value = part.strip().partition("=")
             if key.lower() == "charset" and value:
                 charset = value.strip("\"'")
+        if not charset:
+            match = _META_CHARSET.search(self.body[:2048])
+            charset = match.group(1).decode("ascii") if match else "utf-8"
         try:
             return self.body.decode(charset, errors="replace")
         except LookupError:

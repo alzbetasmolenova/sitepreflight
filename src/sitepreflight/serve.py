@@ -38,6 +38,32 @@ class _Handler(SimpleHTTPRequestHandler):
         pass  # keep the CLI output clean
 
 
+def file_for_path(root: str | Path, url_path: str) -> Path | None:
+    """The file a static host would serve for ``url_path``, or None.
+
+    Mirrors the rules used by :class:`_Handler`: ``/dir/`` -> ``dir/index.html``,
+    ``/about`` -> ``about`` or ``about.html``, ``/dir`` -> ``dir/index.html``.
+    """
+    base = Path(root).resolve()
+    rel = unquote(url_path).lstrip("/")
+    candidate = (base / rel).resolve()
+    if base != candidate and base not in candidate.parents:
+        return None  # outside the served directory
+    options = (
+        [candidate / "index.html"]
+        if url_path.endswith("/") or not rel
+        else [
+            candidate,
+            candidate.with_name(candidate.name + ".html"),
+            candidate / "index.html",
+        ]
+    )
+    for option in options:
+        if option.is_file():
+            return option
+    return None
+
+
 @contextmanager
 def serve_directory(directory: str | Path) -> Iterator[str]:
     """Serve ``directory`` on a random local port and yield its base URL."""

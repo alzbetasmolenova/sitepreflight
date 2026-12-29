@@ -92,6 +92,84 @@ def render_json(report: Report, strip_origin: bool = False) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 
 
+SARIF_LEVEL = {Severity.ERROR: "error", Severity.WARNING: "warning", Severity.NOTICE: "note"}
+
+
+def render_sarif(report: Report, local_root: str | None = None) -> str:
+    """SARIF 2.1.0, e.g. for GitHub code scanning.
+
+    When a local directory was checked, results point at the HTML files
+    (relative to the current directory) so that code scanning can show them
+    on the right lines. For live sites the location is the page URL.
+    """
+    from pathlib import Path
+
+    from .serve import file_for_path
+
+    rule_ids = sorted({i.rule for i in report.issues} | set(RULES))
+    index = {rule_id: n for n, rule_id in enumerate(rule_ids)}
+    rules = []
+    for rule_id in rule_ids:
+        info = RULES[rule_id]
+        entry: dict = {
+            "id": rule_id,
+            "name": rule_id,
+            "shortDescription": {"text": info.summary},
+            "defaultConfiguration": {"level": SARIF_LEVEL[info.severity]},
+            "properties": {"tags": [info.category]},
+        }
+        if info.reference:
+            entry["helpUri"] = info.reference
+        rules.append(entry)
+
+    cwd = Path.cwd()
+    results = []
+    for issue in report.issues:
+        uri = issue.url
+        if local_root is not None:
+            path = urlsplit(issue.url).path or "/"
+            found = file_for_path(local_root, path)
+            if found is not None:
+                try:
+                    uri = found.relative_to(cwd).as_posix()
+                except ValueError:
+                    uri = found.as_uri()
+            else:
+                uri = (Path(local_root) / path.lstrip("/")).as_posix()
+        location: dict = {"physicalLocation": {"artifactLocation": {"uri": uri}}}
+        location["physicalLocation"]["region"] = {"startLine": issue.line or 1}
+        message = issue.message + (f" {issue.context}" if issue.context else "")
+        results.append(
+            {
+                "ruleId": issue.rule,
+                "ruleIndex": index[issue.rule],
+                "level": SARIF_LEVEL[issue.severity],
+                "message": {"text": message},
+                "locations": [location],
+            }
+        )
+
+    sarif = {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "sitepreflight",
+                        "version": __version__,
+                        "semanticVersion": __version__,
+                        "informationUri": "https://github.com/alzbetasmolenova/sitepreflight",
+                        "rules": rules,
+                    }
+                },
+                "results": results,
+            }
+        ],
+    }
+    return json.dumps(sarif, indent=2, ensure_ascii=False) + "\n"
+
+
 def _md_escape(text: str) -> str:
     return (
         text.replace("&", "&amp;")

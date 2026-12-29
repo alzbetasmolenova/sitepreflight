@@ -104,6 +104,7 @@ class Fetcher:
                     body=body,
                     redirects=redirects.chain,
                     elapsed=time.monotonic() - start,
+                    x_robots_tag=", ".join(resp.headers.get_all("X-Robots-Tag") or []),
                 )
         except urllib.error.HTTPError as exc:
             if 300 <= exc.code < 400:
@@ -140,10 +141,10 @@ class Fetcher:
     def check(self, url: str) -> Response:
         """Check that a URL resolves, preferring a cheap HEAD request.
 
-        Some servers reject HEAD (405/403/501) or mishandle it, so fall back
-        to GET without keeping the body.
+        Some servers reject or mishandle HEAD (405, 403, 404, 501, timeouts),
+        so any failure is confirmed with a GET without reading the body.
         """
         resp = self.fetch(url, method="HEAD", read_body=False)
-        if resp.error is not None or resp.status in (400, 403, 405, 406, 429, 501):
+        if not resp.ok:
             resp = self.fetch(url, method="GET", read_body=False)
         return resp

@@ -16,11 +16,12 @@ First release.
 - Link checks: broken internal and external links, broken resources, broken
   `#fragment` anchors, redirected internal links.
 - Accessibility rules: image alt text, form labels, link and button names,
-  page language, zoom disabled by the viewport, heading order, iframe titles,
+  page language (missing or invalid tag), zoom disabled by the viewport, heading order, iframe titles,
   duplicate ids, positive tabindex.
 - SEO and technical rules: title and meta description (missing, length,
-  duplicate), h1, canonical, noindex, robots.txt, sitemap, viewport, mixed
-  content.
-- Text, JSON and Markdown reports with source line numbers; configurable
+  duplicate), h1, canonical, noindex (meta tag and `X-Robots-Tag` header),
+  robots.txt, sitemap, viewport, mixed content.
+- Text, JSON, Markdown and SARIF 2.1.0 reports with source line numbers. SARIF
+  points at the HTML files when a local directory is checked. Configurable
   `--fail-on` exit status; configuration in TOML or `pyproject.toml`.
 - GitHub Action (`action.yml`).

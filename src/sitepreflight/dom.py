@@ -140,6 +140,7 @@ class Document:
     def __init__(self, root: Element) -> None:
         self.root = root
         self._ids: dict[str, list[Element]] | None = None
+        self._anchors: set[str] | None = None
 
     @property
     def html(self) -> Element | None:
@@ -163,9 +164,11 @@ class Document:
 
     def anchor_targets(self) -> set[str]:
         """Fragment identifiers that exist in the page (``id`` and ``<a name>``)."""
-        targets = set(self.ids)
-        targets.update(el.attrs["name"] for el in self.iter("a") if el.get("name"))
-        return targets
+        if self._anchors is None:
+            targets = set(self.ids)
+            targets.update(el.attrs["name"] for el in self.iter("a") if el.get("name"))
+            self._anchors = targets
+        return self._anchors
 
 
 def parse_html(text: str) -> Document:
@@ -200,6 +203,10 @@ def accessible_name(el: Element, doc: Document) -> str:
                 return "Reset"
             if kind == "image":
                 return (el.get("alt") or "").strip()
+    elif el.tag == "area":
+        alt = (el.get("alt") or "").strip()
+        if alt:
+            return alt
     else:
         content = _content_name(el)
         if content:

@@ -18,6 +18,10 @@ from .dom import Document, Element, parse_html
 from .fetch import Fetcher
 from .models import Issue, Report, Response
 
+# Status codes that external sites return to automated clients regardless of
+# whether the page exists (429 Too Many Requests; 999 used by LinkedIn).
+UNVERIFIABLE_STATUS = frozenset({429, 999})
+
 SKIP_SCHEMES = ("mailto:", "tel:", "javascript:", "data:", "sms:", "ftp:", "blob:", "about:")
 
 
@@ -124,7 +128,12 @@ class Crawler:
     def _load_robots(self) -> list[str]:
         """Fetch robots.txt; return sitemap URLs it declares."""
         resp = self.fetcher.fetch(self.origin + "/robots.txt")
-        if not (resp.ok and resp.body and normalize(resp.final_url).endswith("/robots.txt")):
+        if not (
+            resp.ok
+            and resp.body
+            and normalize(resp.final_url).endswith("/robots.txt")
+            and not resp.is_html  # single-page apps answer every path with HTML
+        ):
             return []
         self._robots_found = True
         parser = urllib.robotparser.RobotFileParser()
@@ -235,6 +244,15 @@ class Crawler:
                 self._by_digest[digest] = final
                 report.pages.append(final)
                 self.issues.extend(R.run_page_checks(R.Page(final, doc, local=self.options.local)))
+                if "noindex" in resp.x_robots_tag.lower():
+                    self.issues.append(
+                        Issue(
+                            R.NOINDEX.id,
+                            R.NOINDEX.severity,
+                            final,
+                            f"X-Robots-Tag header: {resp.x_robots_tag}.",
+                        )
+                    )
                 for link in self._extract_links(final, doc):
                     self.links.append(link)
                     if (
@@ -343,6 +361,8 @@ class Crawler:
                 continue
             internal_link = self.is_internal(lk.target)
             if not resp.ok:
+                if not internal_link and resp.status in UNVERIFIABLE_STATUS:
+                    continue  # rate limited or bot-blocked: not proof of a broken link
                 if lk.kind == "resource" and (internal_link or self.options.external):
                     info = R.BROKEN_RESOURCE
                 elif internal_link:

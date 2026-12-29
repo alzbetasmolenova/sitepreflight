@@ -104,7 +104,7 @@ sitepreflight [options] TARGET
 
 | Option | Description |
 | --- | --- |
-| `-f, --format text\|json\|markdown` | Output format (default `text`). |
+| `-f, --format text\|json\|markdown\|sarif` | Output format (default `text`). `sarif` is for GitHub code scanning. |
 | `-o, --output FILE` | Write the report to a file. |
 | `--summary FILE` | Also append a Markdown summary, e.g. to `$GITHUB_STEP_SUMMARY`. |
 | `--fail-on error\|warning\|notice\|never` | Lowest severity that makes the command fail. |
@@ -132,6 +132,9 @@ sitepreflight https://example.com --exclude '/blog/page/' \
 
 # Machine-readable output
 sitepreflight ./public --format json --output report.json
+
+# SARIF for GitHub code scanning; results point at the HTML files and lines
+sitepreflight ./public --format sarif --output sitepreflight.sarif
 ```
 
 ### How the crawl works
@@ -145,8 +148,11 @@ sitepreflight ./public --format json --output report.json
 * It follows links within the same origin (scheme, host and port) and
   respects `robots.txt` unless you pass `--ignore-robots`.
 * Every linked URL (pages, PDFs, images, scripts, stylesheets, icons) is
-  requested once. It uses `HEAD` and falls back to `GET` for servers that
-  reject `HEAD`.
+  requested once. It uses `HEAD`, and every failure is confirmed with `GET`,
+  because many servers mishandle `HEAD`.
+* External links that answer `429 Too Many Requests` or `999` (used by
+  LinkedIn against bots) are not reported, because those answers say nothing
+  about whether the page exists.
 * Pages that are byte-for-byte identical under several URLs are checked only
   once, for example `/about` and `/about.html`.
 * Content inside `<template>` and inside hidden elements (`hidden`,
@@ -165,8 +171,8 @@ default severity that you can change in the configuration.
 | Category | Rules |
 | --- | --- |
 | Links | `broken-link`, `broken-resource`, `broken-anchor`, `broken-external-link`, `redirected-link` |
-| Accessibility | `img-alt-missing`, `form-label-missing`, `link-name-missing`, `button-name-missing`, `html-lang-missing`, `viewport-zoom-disabled`, `heading-order`, `iframe-title-missing`, `duplicate-id`, `tabindex-positive` |
-| SEO | `title-missing`, `title-length`, `title-duplicate`, `meta-description-missing`, `meta-description-length`, `meta-description-duplicate`, `h1-missing`, `h1-multiple`, `canonical-invalid`, `noindex`, `robots-txt-missing`, `sitemap-missing` |
+| Accessibility | `img-alt-missing`, `form-label-missing`, `link-name-missing`, `button-name-missing`, `html-lang-missing`, `html-lang-invalid`, `viewport-zoom-disabled`, `heading-order`, `iframe-title-missing`, `duplicate-id`, `tabindex-positive` |
+| SEO | `title-missing`, `title-length`, `title-duplicate`, `meta-description-missing`, `meta-description-length`, `meta-description-duplicate`, `h1-missing`, `h1-multiple`, `canonical-invalid`, `noindex` (meta tag or `X-Robots-Tag` header), `robots-txt-missing`, `sitemap-missing` |
 | Technical | `http-error`, `mixed-content`, `viewport-missing` |
 
 The accessibility rules map to WCAG 2.2 success criteria: 1.1.1 Non-text
@@ -212,7 +218,24 @@ summary, and the job fails according to `--fail-on`:
 ```
 
 A complete workflow is in
-[`examples/github-pages-check.yml`](examples/github-pages-check.yml). In
+[`examples/github-pages-check.yml`](examples/github-pages-check.yml).
+
+To see the findings as code scanning alerts on the HTML files instead, write
+SARIF and upload it:
+
+```yaml
+- uses: alzbetasmolenova/sitepreflight@v0.1.0
+  with:
+    target: ./dist
+    args: --format sarif --output sitepreflight.sarif
+- uses: github/codeql-action/upload-sarif@v3
+  if: always()   # upload even when sitepreflight found errors
+  with:
+    sarif_file: sitepreflight.sarif
+```
+
+Code scanning needs the `security-events: write` permission, and for private
+repositories GitHub Advanced Security. In
 other CI systems, run `pip install sitepreflight && sitepreflight ./dist`.
 
 ## Development

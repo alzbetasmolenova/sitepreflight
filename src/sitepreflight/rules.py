@@ -7,6 +7,7 @@ because they need information about more than one page.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -222,6 +223,15 @@ LANG_MISSING = register(
         WCAG + "language-of-page",
     )
 )
+LANG_INVALID = register(
+    RuleInfo(
+        "html-lang-invalid",
+        Severity.ERROR,
+        "accessibility",
+        'The lang attribute is not a valid language tag (e.g. "en_US" instead of "en-US").',
+        WCAG + "language-of-page",
+    )
+)
 IMG_ALT_MISSING = register(
     RuleInfo(
         "img-alt-missing",
@@ -293,6 +303,11 @@ TABINDEX_POSITIVE = register(
         WCAG + "focus-order",
     )
 )
+
+
+# Simplified BCP 47: a 2-3 letter primary language (or a private-use "x-" tag)
+# followed by optional subtags of 1-8 letters/digits.
+_LANG_TAG = re.compile(r"^(?:[A-Za-z]{2,3}|[xXiI](?=-))(?:-[A-Za-z0-9]{1,8})*$")
 
 
 def _meta(doc: Document, name: str) -> list[Element]:
@@ -372,8 +387,11 @@ def check_head(page: Page) -> Iterable[Issue]:
             )
 
     html = doc.html
-    if html is None or not (html.get("lang") or "").strip():
+    lang = (html.get("lang") or "").strip() if html is not None else ""
+    if not lang:
         yield _issue(LANG_MISSING, url, "The <html> element has no lang attribute.", html)
+    elif not _LANG_TAG.match(lang):
+        yield _issue(LANG_INVALID, url, f"lang={lang!r} is not a valid BCP 47 language tag.", html)
 
 
 @page_check
@@ -426,7 +444,7 @@ def check_content(page: Page) -> Iterable[Issue]:
         if not accessible_name(el, doc):
             yield _issue(FORM_LABEL_MISSING, url, f"<{el.tag}> has no associated label.", el)
 
-    for a in doc.iter("a"):
+    for a in doc.iter("a", "area"):
         if not a.has("href") or hidden_in_tree(a):
             continue
         if not accessible_name(a, doc):
@@ -441,7 +459,10 @@ def check_content(page: Page) -> Iterable[Issue]:
     for frame in doc.iter("iframe"):
         if hidden_in_tree(frame):
             continue
-        if not (frame.get("title") or frame.get("aria-label") or "").strip():
+        labelledby = frame.get("aria-labelledby")
+        if not (frame.get("title") or frame.get("aria-label") or "").strip() and not (
+            labelledby and accessible_name(frame, doc)
+        ):
             yield _issue(IFRAME_TITLE_MISSING, url, "<iframe> has no title.", frame)
 
     for ident, elements in doc.ids.items():

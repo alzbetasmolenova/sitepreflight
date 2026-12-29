@@ -11,7 +11,7 @@ requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "alzbetasmolenova" }]
-keywords = ["accessibility", "a11y", "seo", "broken-links", "link-checker", "static-site", "ci", "wcag"]
+keywords = ["accessibility", "a11y", "seo", "broken-links", "link-checker", "static-site", "ci", "wcag", "sarif"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
@@ -19,6 +19,10 @@ classifiers = [
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Internet :: WWW/HTTP :: Site Management :: Link Checking",
     "Topic :: Software Development :: Quality Assurance",
     "Topic :: Software Development :: Testing",
