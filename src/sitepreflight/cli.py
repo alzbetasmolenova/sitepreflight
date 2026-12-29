@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import __version__
-from .config import Config, ConfigError, load
+from .config import Config, ConfigError, check_patterns, load
 from .crawler import Options, run
 from .models import Report, Severity
 from .report import render_json, render_markdown, render_text
@@ -114,6 +114,7 @@ def merge(cfg: Config, args: argparse.Namespace) -> Config:
     if unknown:
         raise ConfigError(f"unknown rule(s): {', '.join(unknown)} (see --list-rules)")
     cfg.ignore = [*cfg.ignore, *ignore]
+    check_patterns(args.exclude, "--exclude")
     cfg.exclude = [*cfg.exclude, *args.exclude]
     for name in ("max_pages", "timeout", "workers", "external"):
         value = getattr(args, name)
@@ -178,6 +179,7 @@ def main(argv: list[str] | None = None) -> int:
         workers=cfg.workers,
         timeout=cfg.timeout,
         exclude=cfg.exclude,
+        local=not is_url,
     )
 
     def progress(msg: str) -> None:
@@ -200,7 +202,7 @@ def main(argv: list[str] | None = None) -> int:
     strip = not is_url  # local server URLs are meaningless to the reader
     label = target if is_url else f"{target} (local directory)"
     if args.format == "json":
-        text = render_json(report)
+        text = render_json(report, strip_origin=strip)
     elif args.format == "markdown":
         text = render_markdown(report, strip_origin=strip)
     else:

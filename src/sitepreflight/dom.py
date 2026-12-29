@@ -44,12 +44,16 @@ class Element:
         return name in self.attrs
 
     def iter(self, *tags: str) -> Iterator[Element]:
-        """Depth-first iteration over descendants (not including self)."""
+        """Depth-first iteration over descendants (not including self).
+
+        The contents of ``<template>`` are inert (not rendered, not loaded)
+        and therefore skipped."""
         for child in self.children:
             if isinstance(child, Element):
                 if not tags or child.tag in tags:
                     yield child
-                yield from child.iter(*tags)
+                if child.tag != "template":
+                    yield from child.iter(*tags)
 
     def find(self, *tags: str) -> Element | None:
         return next(self.iter(*tags), None)
@@ -87,6 +91,11 @@ def is_hidden(el: Element) -> bool:
         or el.has("hidden")
         or (el.tag == "input" and el.get("type", "").lower() == "hidden")
     )
+
+
+def hidden_in_tree(el: Element) -> bool:
+    """True if the element or any of its ancestors is hidden."""
+    return is_hidden(el) or any(is_hidden(a) for a in el.ancestors())
 
 
 class _Builder(HTMLParser):

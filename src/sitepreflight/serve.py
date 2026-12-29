@@ -28,6 +28,12 @@ class _Handler(SimpleHTTPRequestHandler):
                 return fs_path + ".html"
         return fs_path
 
+    def list_directory(self, path: str | os.PathLike[str]) -> None:
+        # Static hosts return 404 for folders without an index file; do the
+        # same instead of generating a listing page.
+        self.send_error(404, "Not Found")
+        return None
+
     def log_message(self, format: str, *args: object) -> None:
         pass  # keep the CLI output clean
 

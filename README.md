@@ -136,6 +136,9 @@ sitepreflight ./public --format json --output report.json
 
 ### How the crawl works
 
+* If the start URL redirects (for example `http://` → `https://` or
+  `example.com` → `www.example.com`), the crawl continues on the site where it
+  ends up.
 * It starts from the given URL plus every URL in the site's sitemap (found
   through `robots.txt` or at `/sitemap.xml`), so it also finds pages that
   nothing links to.
@@ -146,6 +149,13 @@ sitepreflight ./public --format json --output report.json
   reject `HEAD`.
 * Pages that are byte-for-byte identical under several URLs are checked only
   once, for example `/about` and `/about.html`.
+* Content inside `<template>` and inside hidden elements (`hidden`,
+  `aria-hidden="true"`) is not checked.
+* Local directories behave like a static host. Folders without
+  `index.html` return 404. Sitemap and `robots.txt` URLs that point at the
+  production domain are mapped to the local copy, so nothing is fetched from
+  the network. Canonical URLs may point to the production domain. Reports
+  show paths instead of the temporary local address.
 
 ## Rules
 

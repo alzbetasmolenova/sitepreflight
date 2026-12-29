@@ -32,6 +32,7 @@ class Options:
     workers: int = 8
     timeout: float = 10.0
     exclude: list[str] = field(default_factory=list)
+    local: bool = False  # checking a local directory served on 127.0.0.1
 
 
 @dataclass
@@ -51,8 +52,8 @@ def normalize(url: str) -> str:
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
     host = (parts.hostname or "").lower()
-    port = parts.port
-    netloc = host
+    port = parts.port  # raises ValueError for an invalid port
+    netloc = f"[{host}]" if ":" in host else host
     if parts.username:
         netloc = f"{parts.username}@{netloc}"
     if port and not ((scheme == "http" and port == 80) or (scheme == "https" and port == 443)):
@@ -123,7 +124,7 @@ class Crawler:
     def _load_robots(self) -> list[str]:
         """Fetch robots.txt; return sitemap URLs it declares."""
         resp = self.fetcher.fetch(self.origin + "/robots.txt")
-        if not (resp.ok and resp.body):
+        if not (resp.ok and resp.body and normalize(resp.final_url).endswith("/robots.txt")):
             return []
         self._robots_found = True
         parser = urllib.robotparser.RobotFileParser()
@@ -132,6 +133,10 @@ class Crawler:
         return [urljoin(self.origin + "/", u) for u in parser.site_maps() or []]
 
     def _load_sitemaps(self, declared: list[str]) -> list[str]:
+        if self.options.local:
+            # robots.txt in a build folder names the production URL; use the
+            # same path on the local server instead of going to the network.
+            declared = [self._to_local(u) for u in declared]
         candidates = declared or [self.origin + "/sitemap.xml"]
         found: list[str] = []
         seen: set[str] = set()
@@ -155,18 +160,38 @@ class Crawler:
                 for el in root.iter()
                 if el.tag.endswith("loc") and el.text
             ]
+            if self.options.local:
+                locs = [self._to_local(u) for u in locs]
             if root.tag.endswith("sitemapindex"):
                 candidates.extend(locs)
             else:
                 found.extend(locs)
         return found
 
+    def _to_local(self, url: str) -> str:
+        parts = urlsplit(url)
+        return self.origin + (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+
+    def _resolve_start(self) -> None:
+        """Follow redirects of the start URL (http -> https, example.com ->
+        www.example.com, / -> /en/) and crawl the site it ends up on."""
+        resp = self.fetcher.fetch(self.start_url)
+        self.responses[self.start_url] = resp
+        if resp.ok and resp.redirects:
+            final = normalize(resp.final_url)
+            if final != self.start_url:
+                self.progress(f"start URL redirects to {final}")
+                self.start_url = final
+                self.origin = origin(final)
+                self.responses[final] = resp
+
     # -- crawling ------------------------------------------------------------
 
     def crawl(self) -> Report:
         started = time.monotonic()
+        self._resolve_start()
         report = Report(start_url=self.start_url)
-        declared_sitemaps = self._load_robots() if self.options.site_checks else []
+        declared_sitemaps = self._load_robots()
 
         queue: list[str] = [self.start_url]
         if self.options.use_sitemap and self.options.site_checks:
@@ -209,7 +234,7 @@ class Crawler:
                 self.documents[url] = self.documents[final] = doc
                 self._by_digest[digest] = final
                 report.pages.append(final)
-                self.issues.extend(R.run_page_checks(R.Page(final, doc)))
+                self.issues.extend(R.run_page_checks(R.Page(final, doc, local=self.options.local)))
                 for link in self._extract_links(final, doc):
                     self.links.append(link)
                     if (
@@ -274,11 +299,26 @@ class Crawler:
         raw = raw.strip()
         if not raw or raw.lower().startswith(SKIP_SCHEMES):
             return None
-        absolute = urljoin(base, raw)
-        if urlsplit(absolute).scheme not in ("http", "https"):
+        try:
+            absolute = urljoin(base, raw)
+            if urlsplit(absolute).scheme not in ("http", "https"):
+                return None
+            target = normalize(absolute)
+        except ValueError as exc:
+            info = R.BROKEN_RESOURCE if kind == "resource" else R.BROKEN_LINK
+            self.issues.append(
+                Issue(
+                    info.id,
+                    info.severity,
+                    page,
+                    f"{raw}: invalid URL ({exc}).",
+                    el.line or None,
+                    el.snippet(),
+                )
+            )
             return None
         _, fragment = urldefrag(absolute)
-        return _Link(page, normalize(absolute), fragment, raw, el, kind)
+        return _Link(page, target, fragment, raw, el, kind)
 
     # -- link checks -----------------------------------------------------------
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -48,6 +49,14 @@ def _check_rules(ids: list[str], where: str) -> None:
         raise ConfigError(f"{where}: unknown rule(s): {', '.join(unknown)}")
 
 
+def check_patterns(patterns: list[str], where: str) -> None:
+    for pattern in patterns:
+        try:
+            re.compile(pattern)
+        except re.error as exc:
+            raise ConfigError(f"{where}: invalid exclude pattern {pattern!r}: {exc}") from None
+
+
 def from_mapping(data: dict[str, Any], source: str = "config") -> Config:
     cfg = Config()
     unknown = set(data) - set(Config.KEYS)
@@ -69,6 +78,7 @@ def from_mapping(data: dict[str, Any], source: str = "config") -> Config:
             _check_rules(cfg.ignore, source)
         if "exclude" in data:
             cfg.exclude = [str(x) for x in expect("exclude", list)]
+            check_patterns(cfg.exclude, source)
         if "max_pages" in data:
             cfg.max_pages = expect("max_pages", int)
         if "external" in data:

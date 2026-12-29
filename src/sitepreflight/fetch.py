@@ -8,12 +8,43 @@ import time
 import urllib.error
 import urllib.request
 from http.client import HTTPException
+from urllib.parse import quote, urlsplit, urlunsplit
 
 from . import __version__
 from .models import Response
 
 USER_AGENT = f"sitepreflight/{__version__} (+https://github.com/alzbetasmolenova/sitepreflight)"
 MAX_BODY = 5 * 1024 * 1024  # do not read more than 5 MB of any page
+
+
+_PATH_SAFE = "/%:@!$&'()*+,;=~"
+_QUERY_SAFE = "/%:@!$&'()*+,;=~?"
+
+
+def to_uri(url: str) -> str:
+    """Make a URL as written in HTML safe to request: percent-encode spaces and
+    non-ASCII characters in the path and query and IDNA-encode the host, as
+    browsers do."""
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    try:
+        host.encode("ascii")
+    except UnicodeEncodeError:
+        host = host.encode("idna").decode("ascii")
+    netloc = f"[{host}]" if ":" in host else host
+    if parts.port:
+        netloc += f":{parts.port}"
+    if parts.username:
+        netloc = f"{parts.username}@{netloc}"
+    return urlunsplit(
+        (
+            parts.scheme,
+            netloc,
+            quote(parts.path, safe=_PATH_SAFE),
+            quote(parts.query, safe=_QUERY_SAFE),
+            "",
+        )
+    )
 
 
 def _wants_body(content_type: str) -> bool:
@@ -49,8 +80,12 @@ class Fetcher:
         opener = urllib.request.build_opener(
             redirects, urllib.request.HTTPSHandler(context=self.ssl_context)
         )
+        try:
+            request_url = to_uri(url)
+        except (ValueError, UnicodeError) as exc:
+            return Response(url=url, final_url=url, status=0, error=f"invalid URL: {exc}")
         req = urllib.request.Request(
-            url,
+            request_url,
             method=method,
             headers={"User-Agent": self.user_agent, "Accept": "text/html,*/*;q=0.8"},
         )
@@ -71,6 +106,16 @@ class Fetcher:
                     elapsed=time.monotonic() - start,
                 )
         except urllib.error.HTTPError as exc:
+            if 300 <= exc.code < 400:
+                # urllib gives up on redirect loops and after 10 redirects.
+                return Response(
+                    url=url,
+                    final_url=exc.geturl() or url,
+                    status=exc.code,
+                    error=f"too many redirects or redirect loop (HTTP {exc.code})",
+                    redirects=redirects.chain,
+                    elapsed=time.monotonic() - start,
+                )
             return Response(
                 url=url,
                 final_url=exc.geturl() or url,

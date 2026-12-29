@@ -69,17 +69,25 @@ def render_text(
     return "\n".join(lines) + "\n"
 
 
-def render_json(report: Report) -> str:
+def render_json(report: Report, strip_origin: bool = False) -> str:
+    def u(url: str) -> str:
+        return _display_url(url, report.start_url, strip_origin)
+
+    issues = []
+    for issue in report.issues:
+        d = issue.to_dict()
+        d["url"] = u(issue.url)
+        issues.append(d)
     data = {
         "tool": "sitepreflight",
         "version": __version__,
-        "start_url": report.start_url,
-        "pages": report.pages,
-        "skipped": report.skipped,
+        "start_url": u(report.start_url),
+        "pages": [u(p) for p in report.pages],
+        "skipped": [u(p) for p in report.skipped],
         "checked_links": report.checked_links,
         "duration_seconds": round(report.duration, 3),
         "summary": {str(s): report.count(s) for s in Severity},
-        "issues": [i.to_dict() for i in report.issues],
+        "issues": issues,
     }
     return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
 

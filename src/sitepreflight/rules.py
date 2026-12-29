@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from .dom import Document, Element, accessible_name, is_hidden
+from .dom import Document, Element, accessible_name, hidden_in_tree
 from .models import Issue, Severity
 
 
@@ -28,6 +28,7 @@ class RuleInfo:
 class Page:
     url: str
     doc: Document
+    local: bool = False  # served from a local build folder
 
 
 RULES: dict[str, RuleInfo] = {}
@@ -362,7 +363,7 @@ def check_head(page: Page) -> Iterable[Issue]:
         parts = urlsplit(href)
         if not href or not parts.scheme or not parts.netloc:
             yield _issue(CANONICAL_INVALID, url, "Canonical URL should be absolute.", canonicals[0])
-        elif parts.netloc.lower() != urlsplit(url).netloc.lower():
+        elif not page.local and parts.netloc.lower() != urlsplit(url).netloc.lower():
             yield _issue(
                 CANONICAL_INVALID,
                 url,
@@ -378,9 +379,7 @@ def check_head(page: Page) -> Iterable[Issue]:
 @page_check
 def check_headings(page: Page) -> Iterable[Issue]:
     headings = [
-        h
-        for h in page.doc.iter("h1", "h2", "h3", "h4", "h5", "h6")
-        if not is_hidden(h) and not any(is_hidden(a) for a in h.ancestors())
+        h for h in page.doc.iter("h1", "h2", "h3", "h4", "h5", "h6") if not hidden_in_tree(h)
     ]
     h1s = [h for h in headings if h.tag == "h1"]
     if not h1s:
@@ -406,13 +405,17 @@ def check_content(page: Page) -> Iterable[Issue]:
     doc, url = page.doc, page.url
 
     for img in doc.iter("img"):
-        if img.has("alt") or is_hidden(img) or (img.get("role") or "") in ("presentation", "none"):
+        if (
+            img.has("alt")
+            or hidden_in_tree(img)
+            or (img.get("role") or "") in ("presentation", "none")
+        ):
             continue
         yield _issue(IMG_ALT_MISSING, url, "Image has no alt attribute.", img)
 
     for el in doc.iter("input", "select", "textarea"):
         kind = (el.get("type") or "text").lower()
-        if is_hidden(el) or kind in ("hidden",):
+        if hidden_in_tree(el) or kind == "hidden":
             continue
         if kind == "image" and not (el.get("alt") or "").strip():
             yield _issue(FORM_LABEL_MISSING, url, "Image button has no alt text.", el)
@@ -424,19 +427,19 @@ def check_content(page: Page) -> Iterable[Issue]:
             yield _issue(FORM_LABEL_MISSING, url, f"<{el.tag}> has no associated label.", el)
 
     for a in doc.iter("a"):
-        if not a.has("href") or is_hidden(a) or any(is_hidden(p) for p in a.ancestors()):
+        if not a.has("href") or hidden_in_tree(a):
             continue
         if not accessible_name(a, doc):
             yield _issue(LINK_NAME_MISSING, url, "Link has no text or accessible name.", a)
 
     for b in doc.iter("button"):
-        if is_hidden(b) or any(is_hidden(p) for p in b.ancestors()):
+        if hidden_in_tree(b):
             continue
         if not accessible_name(b, doc):
             yield _issue(BUTTON_NAME_MISSING, url, "Button has no text or accessible name.", b)
 
     for frame in doc.iter("iframe"):
-        if is_hidden(frame):
+        if hidden_in_tree(frame):
             continue
         if not (frame.get("title") or frame.get("aria-label") or "").strip():
             yield _issue(IFRAME_TITLE_MISSING, url, "<iframe> has no title.", frame)
