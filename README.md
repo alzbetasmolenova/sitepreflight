@@ -155,8 +155,10 @@ sitepreflight ./public --format sarif --output sitepreflight.sarif
   about whether the page exists.
 * Pages that are byte-for-byte identical under several URLs are checked only
   once, for example `/about` and `/about.html`.
-* Content inside `<template>` and inside hidden elements (`hidden`,
-  `aria-hidden="true"`) is not checked.
+* Page rules skip content inside `<template>`, `<noscript>` and hidden
+  elements (`hidden`, `aria-hidden="true"`, inline `display: none` or
+  `visibility: hidden`). Links in hidden content are still checked for
+  being broken.
 * Local directories behave like a static host. Folders without
   `index.html` return 404. Sitemap and `robots.txt` URLs that point at the
   production domain are mapped to the local copy, so nothing is fetched from
@@ -257,8 +259,8 @@ The code is organised as follows:
 * `crawler.py`: crawling, link, anchor and site-wide checks;
 * `fetch.py`: HTTP;
 * `serve.py`: the local static server;
-* `report.py`: text, JSON and Markdown output;
-* `config.py` and `cli.py`.
+* `report.py`: text, JSON, Markdown and SARIF output;
+* `config.py`, `cli.py` and `action.py` (entry point of the GitHub Action).
 
 `tests/site/` is a small sample website with deliberate problems that the
 end-to-end tests check against.

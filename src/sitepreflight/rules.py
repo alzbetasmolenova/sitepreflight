@@ -362,7 +362,8 @@ def check_head(page: Page) -> Iterable[Issue]:
                 break
 
     for robots in _meta(doc, "robots") + _meta(doc, "googlebot"):
-        if "noindex" in (robots.get("content") or "").lower():
+        directives = re.split(r"[\s,]+", (robots.get("content") or "").lower())
+        if "noindex" in directives or "none" in directives:
             yield _issue(NOINDEX, url, "Page is marked noindex.", robots)
             break
 
@@ -405,17 +406,32 @@ def check_headings(page: Page) -> Iterable[Issue]:
     elif len(h1s) > 1:
         yield _issue(H1_MULTIPLE, page.url, f"{len(h1s)} <h1> headings on the page.", h1s[1])
 
-    previous = 0
-    for h in headings:
-        level = int(h.tag[1])
+    previous, previous_name = 0, ""
+    for h, level in _outline(page.doc):
+        name = f"<{h.tag}>" if h.get("role") != "heading" else f'role="heading" level {level}'
         if previous and level > previous + 1:
             yield _issue(
                 HEADING_ORDER,
                 page.url,
-                f"<{h.tag}> follows <h{previous}>; level {previous + 1} is skipped.",
+                f"{name} follows {previous_name}; level {previous + 1} is skipped.",
                 h,
             )
-        previous = level
+        previous, previous_name = level, name
+
+
+def _outline(doc: Document) -> Iterable[tuple[Element, int]]:
+    """Visible headings in document order with their levels: <h1>-<h6>, and
+    role="heading" (aria-level, default 2)."""
+    for el in doc.iter():
+        if el.get("role") == "heading":
+            level_attr = el.get("aria-level") or "2"
+            level = int(level_attr) if level_attr.isdigit() and int(level_attr) > 0 else 2
+        elif el.tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
+            level = int(el.tag[1])
+        else:
+            continue
+        if not hidden_in_tree(el):
+            yield el, level
 
 
 @page_check
@@ -427,6 +443,7 @@ def check_content(page: Page) -> Iterable[Issue]:
             img.has("alt")
             or hidden_in_tree(img)
             or (img.get("role") or "") in ("presentation", "none")
+            or accessible_name(img, doc)  # aria-label, aria-labelledby, title
         ):
             continue
         yield _issue(IMG_ALT_MISSING, url, "Image has no alt attribute.", img)
@@ -435,7 +452,7 @@ def check_content(page: Page) -> Iterable[Issue]:
         kind = (el.get("type") or "text").lower()
         if hidden_in_tree(el) or kind == "hidden":
             continue
-        if kind == "image" and not (el.get("alt") or "").strip():
+        if kind == "image" and not accessible_name(el, doc):
             yield _issue(FORM_LABEL_MISSING, url, "Image button has no alt text.", el)
             continue
         if kind == "button" and not accessible_name(el, doc):
@@ -498,6 +515,31 @@ RESOURCE_ATTRS: dict[str, tuple[str, ...]] = {
 STYLESHEET_RELS = {"stylesheet", "icon", "apple-touch-icon", "manifest", "preload"}
 
 
+def parse_srcset(value: str) -> list[str]:
+    """URLs of a srcset attribute, following the HTML parsing rules: a URL
+    runs to the next whitespace (it may contain commas, as in data: URIs or
+    image CDN paths), and trailing commas belong to the separator."""
+    urls = []
+    i, n = 0, len(value)
+    while i < n:
+        while i < n and (value[i].isspace() or value[i] == ","):
+            i += 1
+        start = i
+        while i < n and not value[i].isspace():
+            i += 1
+        url = value[start:i].rstrip(",")
+        trailing_comma = value[start:i].endswith(",")
+        if url:
+            urls.append(url)
+        if not trailing_comma:  # skip the descriptor ("2x", "800w")
+            depth = 0
+            while i < n and (value[i] != "," or depth):
+                depth += value[i] == "("
+                depth -= value[i] == ")"
+                i += 1
+    return urls
+
+
 def resource_urls(doc: Document) -> Iterable[tuple[Element, str]]:
     """Yield ``(element, raw_url)`` for sub-resources a browser would load."""
     for el in doc.iter(*RESOURCE_ATTRS):
@@ -509,10 +551,8 @@ def resource_urls(doc: Document) -> Iterable[tuple[Element, str]]:
                 yield el, value
         srcset = el.get("srcset")
         if srcset:
-            for candidate in srcset.split(","):
-                parts = candidate.strip().split()
-                if parts:
-                    yield el, parts[0]
+            for candidate in parse_srcset(srcset):
+                yield el, candidate
     for link in doc.iter("link"):
         rels = set((link.get("rel") or "").lower().split())
         if rels & STYLESHEET_RELS and (link.get("href") or "").strip():

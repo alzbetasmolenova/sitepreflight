@@ -10,7 +10,9 @@ inputs:
     description: URL (http/https) or directory to check, e.g. ./dist
     required: true
   args:
-    description: Extra command-line options, e.g. "--fail-on warning --external"
+    description: >-
+      Extra command-line options, split like in a shell (quotes work, nothing
+      is executed), e.g. "--fail-on warning --exclude '/drafts/'"
     required: false
     default: ""
   python-version:
@@ -34,6 +36,6 @@ runs:
         SITEPREFLIGHT_ARGS: ${{ inputs.args }}
       # The target and arguments come from environment variables rather than
       # being expanded into the script, so they cannot inject shell commands.
-      run: |
-        read -r -a extra <<< "$SITEPREFLIGHT_ARGS"
-        sitepreflight "$SITEPREFLIGHT_TARGET" --summary "$GITHUB_STEP_SUMMARY" "${extra[@]}"
+      # Arguments are split like a shell would (quotes work) but never run
+      # through a shell: python -m sitepreflight.action uses shlex.
+      run: python -m sitepreflight.action

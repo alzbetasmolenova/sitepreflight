@@ -6,6 +6,7 @@ text, parent/child relations and the source line of each start tag.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
@@ -85,11 +86,18 @@ class Element:
         return s if len(s) <= limit else s[: limit - 1] + "…"
 
 
+_HIDDEN_STYLE = re.compile(r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\b", re.I)
+
+
 def is_hidden(el: Element) -> bool:
+    """Hidden from users: hidden/aria-hidden, an inline display:none or
+    visibility:hidden style, or <noscript> content (tracking pixels)."""
     return (
-        el.get("aria-hidden", "").lower() == "true"
+        el.tag == "noscript"
+        or el.get("aria-hidden", "").lower() == "true"
         or el.has("hidden")
         or (el.tag == "input" and el.get("type", "").lower() == "hidden")
+        or bool(_HIDDEN_STYLE.search(el.get("style", "")))
     )
 
 
@@ -182,7 +190,7 @@ def accessible_name(el: Element, doc: Document) -> str:
     """A simplified accessible-name computation (ARIA labelledby, label, content, title)."""
     labelledby = el.get("aria-labelledby")
     if labelledby:
-        parts = [doc.ids[i][0].text() for i in labelledby.split() if i in doc.ids]
+        parts = [_text_name(doc.ids[i][0]) for i in labelledby.split() if i in doc.ids]
         name = " ".join(p for p in parts if p)
         if name:
             return name
@@ -201,8 +209,8 @@ def accessible_name(el: Element, doc: Document) -> str:
                 return "Submit"  # browsers provide a default label
             if kind == "reset":
                 return "Reset"
-            if kind == "image":
-                return (el.get("alt") or "").strip()
+            if kind == "image" and (el.get("alt") or "").strip():
+                return el.attrs["alt"].strip()
     elif el.tag == "area":
         alt = (el.get("alt") or "").strip()
         if alt:
@@ -219,16 +227,32 @@ def _form_label(el: Element, doc: Document) -> str:
     if el_id:
         for label in doc.iter("label"):
             if label.get("for") == el_id:
-                text = label.text(skip_hidden=True)
+                text = _content_name(label)
                 if text:
                     return text
     for anc in el.ancestors():
         if anc.tag == "label":
-            return anc.text(skip_hidden=True)
+            text = _content_name(anc)
+            if text:
+                return text
+            break
     return (el.get("placeholder") or "").strip()
 
 
+def _text_name(el: Element) -> str:
+    """Name contributed by an element referenced with aria-labelledby."""
+    label = (el.get("aria-label") or "").strip()
+    if label:
+        return label
+    if el.tag in ("img", "area"):
+        return (el.get("alt") or "").strip()
+    return _content_name(el)
+
+
 def _content_name(el: Element) -> str:
+    """Name computed from content: text, img alt and ARIA labels of children.
+    Content of the referenced element itself counts even when it is hidden
+    (aria-labelledby may point at hidden text); hidden children never do."""
     parts: list[str] = []
 
     def walk(node: Element) -> None:
@@ -242,6 +266,12 @@ def _content_name(el: Element) -> str:
             ):
                 parts.append(child.get("alt") or "")
             elif child.tag == "svg":
+                labelledby = (child.get("aria-labelledby") or "").split()
+                if labelledby:
+                    parts.extend(
+                        child_ref.text() for i in labelledby for child_ref in _find_ids(child, i)
+                    )
+                    continue
                 title = child.find("title")
                 parts.append(child.get("aria-label") or (title.text() if title else ""))
             else:
@@ -253,3 +283,15 @@ def _content_name(el: Element) -> str:
 
     walk(el)
     return " ".join(" ".join(parts).split())
+
+
+def _find_ids(root: Element, wanted: str) -> list[Element]:
+    """Elements with the given id inside ``root`` (for SVG aria-labelledby)."""
+    found = []
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if node.get("id") == wanted:
+            found.append(node)
+        stack.extend(c for c in node.children if not isinstance(c, str))
+    return found

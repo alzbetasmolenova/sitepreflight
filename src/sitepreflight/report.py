@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from . import __version__
 from .models import Issue, Report, Severity
@@ -126,18 +126,20 @@ def render_sarif(report: Report, local_root: str | None = None) -> str:
     results = []
     for issue in report.issues:
         uri = issue.url
+        found = None
         if local_root is not None:
             path = urlsplit(issue.url).path or "/"
             found = file_for_path(local_root, path)
             if found is not None:
                 try:
-                    uri = found.relative_to(cwd).as_posix()
+                    uri = quote(found.relative_to(cwd).as_posix())
                 except ValueError:
                     uri = found.as_uri()
-            else:
-                uri = (Path(local_root) / path.lstrip("/")).as_posix()
+            else:  # site-wide findings such as a missing robots.txt
+                uri = quote((Path(local_root) / unquote(path).lstrip("/")).as_posix())
         location: dict = {"physicalLocation": {"artifactLocation": {"uri": uri}}}
-        location["physicalLocation"]["region"] = {"startLine": issue.line or 1}
+        if issue.line or found is not None:
+            location["physicalLocation"]["region"] = {"startLine": issue.line or 1}
         message = issue.message + (f" {issue.context}" if issue.context else "")
         results.append(
             {

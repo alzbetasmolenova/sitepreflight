@@ -190,3 +190,161 @@ def test_crawl_over_ipv6(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+# -- second review ---------------------------------------------------------------
+
+from sitepreflight.rules import parse_srcset  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    "markup",
+    [
+        '<base href="http://[bad/">',
+        '<a href="http://localhost:99999/x">port</a>',
+        '<a href="http://[bad/x">ipv6</a>',
+    ],
+)
+def test_malformed_urls_in_pages_do_not_crash(server, markup):
+    server.html("/", page(markup))
+    run(server.url + "/", Options(site_checks=False))  # must not raise
+
+
+def test_malformed_sitemap_and_robots_urls_do_not_crash(server):
+    server.html("/", page())
+    server.routes["/robots.txt"] = (
+        200,
+        {"Content-Type": "text/plain"},
+        b"User-agent: *\nSitemap: http://[bad/sitemap.xml\nSitemap: /sitemap.xml\n",
+    )
+    server.routes["/sitemap.xml"] = (
+        200,
+        {"Content-Type": "application/xml"},
+        b'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+        b"<url><loc>http://[bad/x</loc></url>"
+        b"<url><loc>http://localhost:99999/x</loc></url></urlset>",
+    )
+    report = run(server.url + "/")
+    assert "sitemap-missing" not in [i.rule for i in report.issues]
+
+
+@pytest.mark.parametrize(
+    ("srcset", "urls"),
+    [
+        ("a.png 1x, b.png 2x", ["a.png", "b.png"]),
+        ("a.png 1x,b.png 2x", ["a.png", "b.png"]),
+        ("a.png,b.png 2x", ["a.png,b.png"]),  # per the HTML spec, one URL
+        ("data:image/gif;base64,R0lGOD,lh 1x", ["data:image/gif;base64,R0lGOD,lh"]),
+        (
+            "https://cdn.test/upload/w_800,h_600/s.jpg 2x, /s.jpg 1x",
+            ["https://cdn.test/upload/w_800,h_600/s.jpg", "/s.jpg"],
+        ),
+        ("  a.png  800w ,  b.png 1600w  ", ["a.png", "b.png"]),
+        ("", []),
+    ],
+)
+def test_parse_srcset(srcset, urls):
+    assert parse_srcset(srcset) == urls
+
+
+def test_tracking_snippets_in_noscript_and_inline_hidden_are_ignored():
+    html = page(
+        '<noscript><iframe src="https://www.googletagmanager.com/ns.html" height="0"'
+        ' width="0" style="display:none;visibility:hidden"></iframe></noscript>'
+        '<noscript><img height="1" width="1" src="https://px.test/tr"></noscript>'
+        '<div style="display: none"><img src="/x.png"></div>'
+    )
+    assert rules_for(html) == []
+
+
+@pytest.mark.parametrize(
+    "markup",
+    [
+        '<label for="q"><img src="s.svg" alt="Search"></label><input id="q">',
+        '<span id="l"><img src="s.svg" alt="Search"></span><input aria-labelledby="l">',
+        '<a href="/"><svg role="img" aria-labelledby="t1"><text id="t1">Home</text></svg></a>',
+        '<input type="image" src="go.png" aria-label="Search">',
+        '<img src="logo.png" aria-label="Logo">',
+        '<img src="logo.png" title="Logo">',
+        '<label><input placeholder="Email"></label>',
+    ],
+)
+def test_valid_accessible_names(markup):
+    assert rules_for(page(markup)) == []
+
+
+def test_svg_title_is_not_the_page_title(server):
+    icon = '<svg><title>Menu icon</title><path d="M0 0"/></svg>'
+    server.html("/", page(f'<a href="/b">b</a>{icon}', title=""))
+    server.html("/b", page(icon, title=""))
+    rules = [i.rule for i in run(server.url + "/", Options(site_checks=False)).issues]
+    assert "title-duplicate" not in rules
+    assert rules.count("title-missing") == 2
+
+
+@pytest.mark.parametrize("content", ["none", "NOINDEX, nofollow", "noindex"])
+def test_robots_none_means_noindex(content):
+    assert rules_for(page(f'<meta name="robots" content="{content}">')) == ["noindex"]
+
+
+def test_robots_index_is_fine():
+    assert (
+        rules_for(page('<meta name="robots" content="index, follow, max-image-preview:none">'))
+        == []
+    )
+
+
+def test_sarif_uris_are_percent_encoded(tmp_path, monkeypatch):
+    (tmp_path / "sub dir").mkdir()
+    (tmp_path / "sub dir" / "index.html").write_text(page('<img src="x.png">'))
+    (tmp_path / "index.html").write_text(page('<a href="sub%20dir/">s</a>'))
+    out = tmp_path / "r.sarif"
+    monkeypatch.chdir(tmp_path)
+    main(["-q", ".", "-f", "sarif", "-o", str(out)])
+    results = json.loads(out.read_text())["runs"][0]["results"]
+    uris = {r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] for r in results}
+    assert "sub%20dir/index.html" in uris
+    assert all(" " not in u for u in uris)
+    site_wide = [r for r in results if r["ruleId"] == "robots-txt-missing"]
+    assert "region" not in site_wide[0]["locations"][0]["physicalLocation"]
+
+
+def test_aria_heading_counts_in_outline():
+    assert rules_for(page('<div role="heading" aria-level="2">X</div><h3>Y</h3>')) == []
+    issues = run_page_checks(
+        Page(
+            "http://e.test/",
+            parse_html(page('<div role="heading" aria-level="2">X</div><h4>Y</h4>')),
+        )
+    )
+    assert [i.message for i in issues] == [
+        '<h4> follows role="heading" level 2; level 3 is skipped.'
+    ]
+
+
+def test_action_arguments_are_split_like_a_shell():
+    from sitepreflight.action import action_argv
+
+    env = {
+        "SITEPREFLIGHT_TARGET": "./dist",
+        "SITEPREFLIGHT_ARGS": "--exclude '/blog/page/' --ignore \"a,b\" $(touch pwned)",
+        "GITHUB_STEP_SUMMARY": "/tmp/summary.md",
+    }
+    assert action_argv(env) == [
+        "./dist",
+        "--summary",
+        "/tmp/summary.md",
+        "--exclude",
+        "/blog/page/",
+        "--ignore",
+        "a,b",
+        "$(touch",
+        "pwned)",
+    ]
+    assert action_argv({}) == ["."]
+
+
+def test_unreachable_site_reports_only_the_error(server):
+    server.html("/", "down", status=503)
+    report = run(server.url + "/")
+    assert [i.rule for i in report.issues] == ["http-error"]

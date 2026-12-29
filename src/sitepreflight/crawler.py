@@ -70,11 +70,27 @@ def origin(url: str) -> str:
     return f"{parts.scheme}://{parts.netloc}"
 
 
+def safe_join(base: str, url: str) -> str | None:
+    """urljoin that returns None for URLs Python cannot parse (bad IPv6
+    literal, port out of range) instead of raising."""
+    try:
+        joined = urljoin(base, url)
+        _ = urlsplit(joined).port  # raises ValueError for an invalid port
+    except ValueError:
+        return None
+    return joined
+
+
 def _base_url(doc: Document, page_url: str) -> str:
     base = doc.find("base")
     if base is not None and base.get("href"):
-        return urljoin(page_url, base.attrs["href"].strip())
+        return safe_join(page_url, base.attrs["href"].strip()) or page_url
     return page_url
+
+
+def _is_noindex(directives: str) -> bool:
+    words = re.split(r"[\s,:]+", directives.lower())
+    return "noindex" in words or "none" in words
 
 
 class Crawler:
@@ -104,7 +120,10 @@ class Crawler:
     # -- helpers -----------------------------------------------------------
 
     def is_internal(self, url: str) -> bool:
-        return origin(url) == self.origin
+        try:
+            return origin(url) == self.origin
+        except ValueError:
+            return False
 
     def is_excluded(self, url: str) -> bool:
         return any(p.search(url) for p in self._exclude)
@@ -139,7 +158,8 @@ class Crawler:
         parser = urllib.robotparser.RobotFileParser()
         parser.parse(resp.text().splitlines())
         self.robots = parser
-        return [urljoin(self.origin + "/", u) for u in parser.site_maps() or []]
+        joined = (safe_join(self.origin + "/", u) for u in parser.site_maps() or [])
+        return [u for u in joined if u]
 
     def _load_sitemaps(self, declared: list[str]) -> list[str]:
         if self.options.local:
@@ -164,11 +184,12 @@ class Crawler:
             self._sitemap_found = True
             # <loc> must be absolute per the sitemap protocol; resolve relative
             # values anyway so that locally built sites can be checked.
-            locs = [
-                urljoin(url, el.text.strip())
+            joined = (
+                safe_join(url, el.text.strip())
                 for el in root.iter()
                 if el.tag.endswith("loc") and el.text
-            ]
+            )
+            locs = [u for u in joined if u]
             if self.options.local:
                 locs = [self._to_local(u) for u in locs]
             if root.tag.endswith("sitemapindex"):
@@ -244,7 +265,7 @@ class Crawler:
                 self._by_digest[digest] = final
                 report.pages.append(final)
                 self.issues.extend(R.run_page_checks(R.Page(final, doc, local=self.options.local)))
-                if "noindex" in resp.x_robots_tag.lower():
+                if _is_noindex(resp.x_robots_tag):
                     self.issues.append(
                         Issue(
                             R.NOINDEX.id,
@@ -415,6 +436,8 @@ class Crawler:
     # -- site checks ------------------------------------------------------------
 
     def _site_checks(self, report: Report) -> None:
+        if not report.pages:
+            return  # the site could not be loaded; the http-error says why
         if not self._robots_found:
             self.issues.append(
                 Issue(
@@ -438,7 +461,10 @@ class Crawler:
         descriptions: dict[str, list[str]] = defaultdict(list)
         for url in report.pages:
             doc = self.documents[url]
-            title = doc.find("title")
+            title = next(
+                (t for t in doc.iter("title") if not any(a.tag == "svg" for a in t.ancestors())),
+                None,
+            )
             if title is not None and title.text():
                 titles[title.text()].append(url)
             for meta in doc.iter("meta"):
