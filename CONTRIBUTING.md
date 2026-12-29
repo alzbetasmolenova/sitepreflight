@@ -48,11 +48,22 @@ severity or do not report.
 
 ## Releasing (maintainers)
 
-1. Update `__version__` in `src/sitepreflight/__init__.py` and `CHANGELOG.md`.
-2. Commit, then tag: `git tag v0.1.0 && git push origin v0.1.0`.
-3. The `Release` workflow builds the package and publishes it to PyPI through
-   [trusted publishing](https://docs.pypi.org/trusted-publishers/). Before the
-   first release, add a trusted publisher on PyPI for this repository, with
-   the workflow `release.yml` and the environment `pypi`.
-4. Create a GitHub release from the tag. People can then use the Action as
-   `alzbetasmolenova/sitepreflight@v0.1.0`.
+One-time setup:
+
+1. On PyPI, add a [trusted publisher](https://docs.pypi.org/trusted-publishers/adding-a-publisher/)
+   for the project `sitepreflight`: owner `alzbetasmolenova`, repository
+   `sitepreflight`, workflow `release.yml`, environment `pypi`. For the very
+   first release, use "pending publisher" in your PyPI account settings,
+   because the project does not exist on PyPI yet.
+2. On GitHub, create the environment `pypi` (Settings → Environments). Adding
+   yourself as a required reviewer is recommended.
+
+For each release:
+
+1. Update `__version__` in `src/sitepreflight/__init__.py` and add a
+   `## [x.y.z]` section to `CHANGELOG.md`.
+2. Commit, then tag and push: `git tag v0.1.0 && git push origin v0.1.0`.
+3. The `Release` workflow checks that the tag matches the version, runs the
+   tests, builds and checks the package, publishes it to PyPI and creates the
+   GitHub release with the changelog section and the built files.
+4. People can then use the Action as `alzbetasmolenova/sitepreflight@v0.1.0`.

@@ -1,8 +1,12 @@
 name: Release
 
-# Publishes to PyPI when a version tag (v1.2.3) is pushed. Uses PyPI trusted
-# publishing, so no API token is stored in the repository. Configure the
-# trusted publisher on PyPI first (see CONTRIBUTING.md, "Releasing").
+# Runs when a version tag (v1.2.3) is pushed:
+#   1. checks that the tag matches the package version, runs the tests and
+#      builds the sdist and wheel;
+#   2. publishes them to PyPI with trusted publishing (no API token stored);
+#   3. creates a GitHub release with the changelog section and the files.
+# Before the first release, configure the trusted publisher on PyPI
+# (see CONTRIBUTING.md, "Releasing").
 
 on:
   push:
@@ -21,19 +25,23 @@ jobs:
           python-version: "3.12"
       - name: Check that the tag matches the package version
         run: |
-          version=$(python -c "import re;print(re.search(r'__version__ = \"(.+)\"', open('src/sitepreflight/__init__.py').read())[1])")
+          version=$(python -c "import re, pathlib; print(re.search(r'__version__ = \"(.+)\"', pathlib.Path('src/sitepreflight/__init__.py').read_text())[1])")
           test "v$version" = "$GITHUB_REF_NAME"
-      - run: python -m pip install build
+      - run: python -m pip install -e ".[dev]"
+      - run: pytest
       - run: python -m build
+      - run: python -m twine check --strict dist/*
       - uses: actions/upload-artifact@v4
         with:
           name: dist
           path: dist/
 
-  publish:
+  pypi:
     needs: build
     runs-on: ubuntu-latest
-    environment: pypi
+    environment:
+      name: pypi
+      url: https://pypi.org/project/sitepreflight/
     permissions:
       id-token: write
     steps:
@@ -42,3 +50,21 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  github-release:
+    needs: pypi
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/release_notes.py "$GITHUB_REF_NAME" > notes.md
+          gh release create "$GITHUB_REF_NAME" dist/* --title "sitepreflight $GITHUB_REF_NAME" --notes-file notes.md --verify-tag
