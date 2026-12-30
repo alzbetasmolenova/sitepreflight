@@ -6,6 +6,7 @@ import socket
 import ssl
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.client import HTTPException
 from urllib.parse import quote, urlsplit, urlunsplit
@@ -59,6 +60,11 @@ def _wants_body(content_type: str) -> bool:
     )
 
 
+def _is_loopback(url: str) -> bool:
+    host = (urllib.parse.urlsplit(url).hostname or "").lower()
+    return host in ("localhost", "::1") or host.startswith("127.")
+
+
 class _RecordingRedirects(urllib.request.HTTPRedirectHandler):
     def __init__(self) -> None:
         super().__init__()
@@ -77,9 +83,15 @@ class Fetcher:
 
     def fetch(self, url: str, method: str = "GET", read_body: bool = True) -> Response:
         redirects = _RecordingRedirects()
-        opener = urllib.request.build_opener(
-            redirects, urllib.request.HTTPSHandler(context=self.ssl_context)
-        )
+        handlers: list[urllib.request.BaseHandler] = [
+            redirects,
+            urllib.request.HTTPSHandler(context=self.ssl_context),
+        ]
+        if _is_loopback(url):
+            # The local server for directory checks runs on 127.0.0.1. A proxy
+            # from HTTP(S)_PROXY cannot reach it, so never send it through one.
+            handlers.append(urllib.request.ProxyHandler({}))
+        opener = urllib.request.build_opener(*handlers)
         try:
             request_url = to_uri(url)
         except (ValueError, UnicodeError) as exc:

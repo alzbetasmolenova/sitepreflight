@@ -110,6 +110,9 @@ def test_local_mode_uses_local_sitemap_and_allows_canonical(tmp_path, capsys):
     try:
         # Make any accidental network request fail loudly.
         os.environ["HTTPS_PROXY"] = os.environ["HTTP_PROXY"] = "http://127.0.0.1:9"
+        # GitHub runners set no NO_PROXY; the local server must work without it.
+        for name in ("NO_PROXY", "no_proxy"):
+            os.environ.pop(name, None)
         code = main(["-q", str(tmp_path), "-f", "json", "-o", str(out)])
     finally:
         os.environ.clear()
@@ -133,3 +136,21 @@ def test_template_and_hidden_content_is_ignored():
 def test_links_inside_template_are_not_checked(server):
     server.html("/", page('<template><a href="/{{slug}}">x</a></template>'))
     assert run(server.url + "/", Options(site_checks=False)).issues == []
+
+
+def test_loopback_requests_bypass_configured_proxy(monkeypatch, tmp_path):
+    """Regression: with HTTP_PROXY set and no NO_PROXY, checking a local
+    directory failed with "Connection refused" (seen on GitHub runners)."""
+    from sitepreflight.fetch import Fetcher, _is_loopback
+    from sitepreflight.serve import serve_directory
+
+    assert _is_loopback("http://127.0.0.1:8000/")
+    assert _is_loopback("http://localhost/")
+    assert not _is_loopback("https://example.com/")
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:9")
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    (tmp_path / "index.html").write_text("<!doctype html><title>x</title>")
+    with serve_directory(tmp_path) as base:
+        assert Fetcher().fetch(base).status == 200
